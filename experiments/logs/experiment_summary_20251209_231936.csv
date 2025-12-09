@@ -1,0 +1,9 @@
+name,K,K1,B,train_time,pred_time,avg_score,coverage_pct,unique_items,submission_file,hypothesis,expected_baseline
+Baseline,1000,2.0,0.2,0.8499741554260254,0.17603421211242676,-inf,91.69446079393107,14021,submission_Baseline_20251209_231931.csv,Configuration de référence,0.15989
+Exp1_HigherK,1500,2.0,0.2,0.5576572418212891,0.2080399990081787,-inf,91.69446079393107,14021,submission_Exp1_HigherK_20251209_231932.csv,Matrice sparse -> plus de voisins = meilleur recall,
+Exp2_MaxK,2000,2.0,0.2,0.7861740589141846,0.1898360252380371,-inf,91.69446079393107,14021,submission_Exp2_MaxK_20251209_231933.csv,Explorer limite supérieure de K,
+Exp3_HigherB,1000,2.0,0.5,0.257457971572876,0.17514896392822266,-inf,96.69086390687333,14785,submission_Exp3_HigherB_20251209_231933.csv,Pénaliser items populaires pour plus de diversité,
+Exp4_LowerK1,1000,1.5,0.2,0.2467808723449707,0.17948293685913086,-inf,91.59636387417434,14006,submission_Exp4_LowerK1_20251209_231934.csv,Réduire influence des super-users,
+Exp5_Combined,1500,2.0,0.5,0.5199990272521973,0.18959689140319824,-inf,96.68432411222287,14784,submission_Exp5_Combined_20251209_231935.csv,Combinaison: plus de voisins + moins de biais popularité,
+Exp6_Aggressive,2000,2.0,0.5,0.7427608966827393,0.17813897132873535,-inf,96.68432411222287,14784,submission_Exp6_Aggressive_20251209_231936.csv,Configuration agressive: max coverage + diversité,
+Exp7_Balanced,1500,1.5,0.5,0.41724491119384766,0.17665410041809082,-inf,96.46851088875809,14751,submission_Exp7_Balanced_20251209_231936.csv,"Équilibre: coverage modéré, saturation réduite, diversité accrue",
