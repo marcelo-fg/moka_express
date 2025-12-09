@@ -3,117 +3,54 @@
 
 <head>
     <meta charset="UTF-8">
-    <title>AI Librarian - Recommandations</title>
-    <!-- Lien vers la feuille de style (facultatif, mais plus joli) -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>The Lazy Librarian</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
-    <style>
-        /* CSS Rapide intégré pour que ça soit joli tout de suite */
-        body {
-            font-family: sans-serif;
-            max-width: 800px;
-            margin: 40px auto;
-            padding: 20px;
-            background-color: #f9f9f9;
-        }
-
-        h1 {
-            text-align: center;
-            color: #333;
-        }
-
-        .search-box {
-            text-align: center;
-            margin-bottom: 30px;
-            background: white;
-            padding: 20px;
-            border-radius: 8px;
-            box-shadow: 0 2px 5px rgba(0, 0, 0, 0.1);
-        }
-
-        input {
-            padding: 10px;
-            font-size: 1.2em;
-            width: 60%;
-        }
-
-        button {
-            padding: 10px 20px;
-            font-size: 1.2em;
-            background-color: #007bff;
-            color: white;
-            border: none;
-            cursor: pointer;
-        }
-
-        button:hover {
-            background-color: #0056b3;
-        }
-
-        .results {
-            display: grid;
-            gap: 15px;
-        }
-
-        .book-card {
-            background: white;
-            padding: 15px;
-            border-left: 5px solid #007bff;
-            box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05);
-        }
-
-        .book-title {
-            font-weight: bold;
-            font-size: 1.2em;
-            color: #2c3e50;
-        }
-
-        .book-author {
-            color: #555;
-            font-style: italic;
-        }
-
-        .error {
-            color: red;
-            text-align: center;
-            font-weight: bold;
-        }
-    </style>
 </head>
 
 <body>
 
-    <h1>Welcome To The Lazy Library</h1>
+    <div class="container">
+        <header>
+            <h1>Welcome to the Lazy Library</h1>
+            <div class="subtitle">Votre assistant de lecture personnel</div>
+            <div class="model-badge">Model: Optimized BM25 (Kaggle Score: 0.159)</div>
+        </header>
 
-    <!-- FORMULAIRE DE RECHERCHE -->
-    <!-- method="POST" signifie qu'on envoie des données au serveur (app.py) -->
-    <div class="search-box">
-        <form method="POST">
-            <input type="text" name="user_id" placeholder="Entrez un User ID (ex: 42)" value="{{ user_id }}" required>
-            <button type="submit">Recommander</button>
-        </form>
-    </div>
-
-    <!-- ZONE D'ERREUR (Si l'utilisateur n'existe pas) -->
-    {% if error %}
-    <div class="error">{{ error }}</div>
-    {% endif %}
-
-    <!-- RÉSULTATS (Affiché seulement si on a trouvé des livres) -->
-    {% if recommendations %}
-    <div class="results">
-        <h2>Top 10 Lectures pour l'User #{{ user_id }}</h2>
-
-        <!-- BOUCLE : Pour chaque livre dans la liste "recommendations" envoyée par app.py -->
-        {% for book in recommendations %}
-        <div class="book-card">
-            <!-- loop.index est un compteur automatique (1, 2, 3...) -->
-            <div class="book-title">{{ loop.index }}. {{ book.title }}</div>
-            <div class="book-author">par {{ book.author }}</div>
+        <div class="search-box">
+            <form method="POST">
+                <input type="text" name="user_id" placeholder="Entrez un User ID (ex: 42)" value="{{ user_id }}"
+                    required>
+                <button type="submit">Recommander</button>
+            </form>
         </div>
-        {% endfor %}
 
+        {% if error %}
+        <div class="error">{{ error }}</div>
+        {% endif %}
+
+        {% if recommendations %}
+        <div class="results">
+            <h2 class="results-title">Top 10 Lectures pour l'User #{{ user_id }}</h2>
+
+            <div class="book-grid">
+                {% for book in recommendations %}
+                <div class="book-card">
+                    <!-- Génération de la couleur de couverture dynamique -->
+                    <div class="book-cover" style="background-color: {{ book.color }};">
+                        {{ book.initials }}
+                    </div>
+
+                    <div class="book-info">
+                        <div class="book-title">{{ book.title }}</div>
+                        <div class="book-author">par {{ book.author }}</div>
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+        {% endif %}
     </div>
-    {% endif %}
 
 </body>
 

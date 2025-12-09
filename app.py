@@ -66,14 +66,23 @@ def index():
             
             # Pour chaque ID de livre, on va chercher son Titre et Auteur dans le catalogue
             for iid in item_ids:
-                # .get() permet d'éviter de crasher si un livre est inconnu
                 meta = items_lookup.get(str(iid), {'Title': 'Titre Inconnu', 'Author': 'Auteur Inconnu'})
                 
-                # On ajoute le livre bien formaté à la liste finale
+                # Génération de couleur déterministe (hash de l'ID)
+                # On utilise des teintes pastel agréables
+                colors = ['#FFCDD2', '#F8BBD0', '#E1BEE7', '#D1C4E9', '#C5CAE9', '#BBDEFB', '#B3E5FC', '#B2EBF2', '#B2DFDB', '#C8E6C9', '#DCEDC8', '#F0F4C3', '#FFF9C4', '#FFECB3', '#FFE0B2', '#FFCCBC', '#D7CCC8', '#CFD8DC']
+                color_idx = int(iid) % len(colors)
+                bg_color = colors[color_idx]
+                
+                # Initiales (1ère lettre du titre)
+                initials = meta['Title'][0].upper() if meta['Title'] else "?"
+
                 recommendations.append({
                     'id': iid,
                     'title': meta['Title'],
-                    'author': meta['Author']
+                    'author': meta['Author'],
+                    'color': bg_color,
+                    'initials': initials
                 })
         else:
             # Pas trouvé :(
