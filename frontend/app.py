@@ -3,7 +3,7 @@ import pandas as pd
 import os
 
 # Init Flask App
-app = Flask(__name__)
+app = Flask(__name__, template_folder='../templates', static_folder='../static')
 
 # --- CONFIGURATION (Chemins des fichiers) ---
 # On se base sur le chemin absolu du dossier où se trouve app.py pour être robuste
@@ -13,7 +13,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 # Pour faire simple dans votre cas précis, je pointe vers le dossier Downloads spécifique que vous utilisez.
 DATA_DIR = '/Users/luka/Downloads/the-lazy-librarian-build-an-ai-to-do-your-job (1)'
 
-SUBMISSION_FILE = os.path.join(DATA_DIR, 'submission_optimized.csv')
+SUBMISSION_FILE = os.path.join(BASE_DIR, '../submissions/submission_stacking_ultimate.csv')
 ITEMS_FILE = os.path.join(DATA_DIR, 'items.csv')
 
 print("Chargement des données en mémoire... (Cela peut prendre quelques secondes)")
