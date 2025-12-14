@@ -9,11 +9,12 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link
-        href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Outfit:wght@500;700;800&display=swap"
+        href="https://fonts.googleapis.com/css2?family=Lato:ital,wght@0,300;0,400;0,700;1,400&family=Playfair+Display:ital,wght@0,400;0,600;0,800;1,400&display=swap"
         rel="stylesheet">
 </head>
 
 <body>
+    <div class="rec-bg-overlay"></div>
 
     <div class="container">
         <header>
@@ -23,20 +24,20 @@
         </header>
 
         <div class="search-box">
-            <form method="POST">
-                <input type="text" name="user_id" placeholder="Entrez un User ID (ex: 42)" value="{{ user_id }}"
+            <form method="POST" action="{{ url_for('recommend') }}">
+                <input type="text" name="user_input" placeholder="Entrez un User ID (ex: 42)" value="{{ user_input }}"
                     required>
                 <button type="submit">Recommander</button>
             </form>
         </div>
 
-        {% if error %}
-        <div class="error">{{ error }}</div>
+        {% if error_message %}
+        <div class="error">{{ error_message }}</div>
         {% endif %}
 
         {% if recommendations %}
         <div class="results">
-            <h2 class="results-title">Vos prochaines lectures recommandées (#{{ user_id }})</h2>
+            <h2 class="results-title">Vos prochaines lectures recommandées (#{{ user_input }})</h2>
 
             <div class="book-grid">
                 {% for book in recommendations %}

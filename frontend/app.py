@@ -39,57 +39,67 @@ items_lookup = items_df.set_index('i')[['Title', 'Author']].to_dict('index')
 print("Données chargées ! Le site est prêt.")
 
 # --- ROUTE PRINCIPALE ---
-@app.route('/', methods=['GET', 'POST'])
+# --- ROUTES ---
+
+@app.route('/')
 def index():
+    return render_template('home.html')
+
+@app.route('/recommend', methods=['GET', 'POST'])
+def recommend():
     recommendations = []
-    user_id = ""
-    error = None
-    
-    # Si l'utilisateur a cliqué sur "Chercher" (Méthode POST)
+    user_input = ""
+    error_message = None
+
     if request.method == 'POST':
-        # On récupère ce qu'il a tapé dans le champ 'user_id'
-        user_id = request.form.get('user_id', '').strip()
+        user_input = request.form.get('user_input')
         
-        # On essaie de convertir en Entier (nos IDs dans le CSV sont des entiers 0, 1, 2...)
-        u_key = None
         try:
-            u_key = int(user_id)
-        except ValueError:
-            # Si c'est pas un nombre, on garde la string (au cas où)
-            u_key = user_id 
-            
-        # On regarde si cet utilisateur existe dans nos prédictions
-        if u_key in recs_dict:
-            # BINGO ! On a trouvé l'utilisateur.
-            # On récupère sa liste de 10 livres recommandés
-            item_ids = recs_dict[u_key]
-            
-            # Pour chaque ID de livre, on va chercher son Titre et Auteur dans le catalogue
-            for iid in item_ids:
-                meta = items_lookup.get(str(iid), {'Title': 'Titre Inconnu', 'Author': 'Auteur Inconnu'})
+            if not user_input:
+                raise ValueError("Veuillez entrer un ID utilisateur.")
                 
-                # Génération de couleur déterministe (hash de l'ID)
-                # On utilise des teintes pastel agréables
-                colors = ['#FFCDD2', '#F8BBD0', '#E1BEE7', '#D1C4E9', '#C5CAE9', '#BBDEFB', '#B3E5FC', '#B2EBF2', '#B2DFDB', '#C8E6C9', '#DCEDC8', '#F0F4C3', '#FFF9C4', '#FFECB3', '#FFE0B2', '#FFCCBC', '#D7CCC8', '#CFD8DC']
-                color_idx = int(iid) % len(colors)
-                bg_color = colors[color_idx]
+            if not user_input.isdigit():
+                 raise ValueError("L'ID utilisateur doit être un nombre.")
+
+            user_id = int(user_input)
+            
+            # 1. Look for pre-computed recommendations
+            if user_id in recs_dict:
+                 # Get list of book_ids
+                book_ids = recs_dict[user_id]
                 
-                # Initiales (1ère lettre du titre)
-                initials = meta['Title'][0].upper() if meta['Title'] else "?"
+                # Fetch details for each book_id
+                for book_id in book_ids:
+                    # Original logic for color and initials
+                    meta = items_lookup.get(str(book_id), {'Title': 'Titre Inconnu', 'Author': 'Auteur Inconnu'})
+                    
+                    # Génération de couleur déterministe (hash de l'ID)
+                    colors = ['#FFCDD2', '#F8BBD0', '#E1BEE7', '#D1C4E9', '#C5CAE9', '#BBDEFB', '#B3E5FC', '#B2EBF2', '#B2DFDB', '#C8E6C9', '#DCEDC8', '#F0F4C3', '#FFF9C4', '#FFECB3', '#FFE0B2', '#FFCCBC', '#D7CCC8', '#CFD8DC']
+                    color_idx = int(book_id) % len(colors)
+                    bg_color = colors[color_idx]
+                    
+                    # Initiales (1ère lettre du titre)
+                    initials = meta['Title'][0].upper() if meta['Title'] else "?"
 
-                recommendations.append({
-                    'id': iid,
-                    'title': meta['Title'],
-                    'author': meta['Author'],
-                    'color': bg_color,
-                    'initials': initials
-                })
-        else:
-            # Pas trouvé :(
-            error = f"Désolé, l'utilisateur n°{user_id} est introuvable."
+                    recommendations.append({
+                        'id': book_id,
+                        'title': meta['Title'],
+                        'author': meta['Author'],
+                        'color': bg_color,
+                        'initials': initials
+                    })
+            else:
+                error_message = f"Désolé, aucune recommandation trouvée pour l'utilisateur #{user_id}."
+                
+        except ValueError as e:
+            error_message = str(e)
+        except Exception as e:
+            error_message = f"Une erreur s'est produite : {str(e)}"
 
-    # On affiche la page HTML (index.html) en lui envoyant les données trouvées
-    return render_template('index.html', recommendations=recommendations, user_id=user_id, error=error)
+    return render_template('index.html', 
+                         recommendations=recommendations, 
+                         user_input=user_input,
+                         error_message=error_message)
 
 if __name__ == '__main__':
     # Lance le serveur web sur le port 5000
