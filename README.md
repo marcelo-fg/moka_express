@@ -374,7 +374,7 @@ Couplée à une stratégie rigoureuse d'expérimentation locale (grid search, sp
 
 Nous avons audité le modèle sur de vrais utilisateurs pour vérifier son comportement au-delà des simples métriques.
 
-#### ✅ Cas de Succès (Correspondance Sémantique)
+#### Cas de Succès (Correspondance Sémantique)
 
 **Utilisateur 2757 : L'Expert Juridique**
 *   **Historique** : *Droit européen des droits de l'homme*, *Migrationsrecht*, *Constitution fédérale*.
@@ -386,7 +386,7 @@ Nous avons audité le modèle sur de vrais utilisateurs pour vérifier son compo
 *   **Recommandation** : *Eurafrique : aux origines coloniales de l'Union européenne*.
 *   **Analyse** : Au lieu de suggérer un duplicata générique, le modèle a proposé un livre explorant un angle politique connexe, faisant preuve de sérendipité (découverte inattendue mais pertinente).
 
-#### ❌ Analyse des Échecs (Limitations)
+#### Analyse des Échecs (Limitations)
 
 **Utilisateur 6246 : La "Confusion des Genres"**
 *   **Historique** : A lu 5 volumes de la saga de SF/Space Opera *Red Rising*.
