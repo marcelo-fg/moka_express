@@ -6,6 +6,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>The Lazy Librarian</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link
+        href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Outfit:wght@500;700;800&display=swap"
+        rel="stylesheet">
 </head>
 
 <body>
@@ -31,7 +36,7 @@
 
         {% if recommendations %}
         <div class="results">
-            <h2 class="results-title">Top 10 Lectures pour l'User #{{ user_id }}</h2>
+            <h2 class="results-title">Vos prochaines lectures recommandées (#{{ user_id }})</h2>
 
             <div class="book-grid">
                 {% for book in recommendations %}
