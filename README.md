@@ -619,7 +619,7 @@ Le projet est conçu pour être opérationnel immédiatement après l'installati
 Une fois les dépendances installées, l'application est prête à l'emploi car les prédictions du meilleur modèle sont déjà incluses.
 ```bash
 cd frontend
-python app.py
+python3 app.py
 # Ouvrez votre navigateur sur http://127.0.0.1:5000/
 # Utilisez l'ID '12' ou '42' pour tester.
 ```
