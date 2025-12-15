@@ -1,496 +1,496 @@
-# Système de Recommandation de Livres - Équipe Moka Express
+# Book Recommendation System - Team Moka Express
 
 ## 1. INTRODUCTION
 
-Nous participons à la compétition de cours « The Lazy Librarian. Build an AI to Do Your Job! », hébergée sur Kaggle dans le cadre d'un cours de Data Science et Machine Learning. L'objectif du projet est de construire un système de recommandation de livres qui prédit, pour chaque utilisateur d'une bibliothèque universitaire, les 10 livres qu'il est le plus susceptible d'emprunter ensuite, évalués avec la métrique MAP@10.
+We are participating in the course competition "The Lazy Librarian. Build an AI to Do Your Job!", hosted on Kaggle as part of a Data Science and Machine Learning course. The project's objective is to build a book recommendation system that predicts, for each university library user, the 10 books they are most likely to borrow next, evaluated using the MAP@10 metric.
 
-Notre équipe, **Moka Express**, est composée de **Noah Issah, Marcelo Gonçalves et Luka Mihajlovic**. Tout au long du projet, nous expérimentons plusieurs approches de recommandation (désignées génériquement comme modèles ALS, BM25, PM-MiniLM) et les comparons à des baselines simples, avec un accent particulier sur la compréhension de leur comportement sur ce jeu de données spécifique plutôt que sur la seule recherche du meilleur score possible au classement. Ce rapport présente notre analyse des données, les différents modèles que nous avons explorés, la justification de nos choix de conception finaux et les principales leçons tirées durant la compétition.
-
----
-
-## 2. DONNÉES ET ANALYSE EXPLORATOIRE (EDA)
-
-### 2.1 Description générale des données
-
-Notre système de recommandation repose sur deux sources de données principales :
-*   `interactions.csv` : historique des interactions entre utilisateurs et livres
-*   `items.csv` : métadonnées décrivant les livres du catalogue
-
-Le fichier `interactions.csv` contient une ligne par interaction, représentant le fait qu'un utilisateur (`user_id`) a emprunté un livre (`item_id`) à un instant donné (`timestamp`). Ces interactions constituent la base du signal collaboratif utilisé par nos modèles.
-
-Le fichier `items.csv` contient une ligne par livre et regroupe différentes informations descriptives telles que :
-*   le titre du livre,
-*   le ou les auteurs,
-*   les sujets (thématiques),
-*   l'éditeur.
-
-Ces métadonnées sont essentielles pour les approches *content-based*, *embedding-based* et hybrides, notamment pour gérer les situations de *cold start*.
-
-**Couverture temporelle**
-Les interactions s'étendent du 2 janvier 2023 au 14 octobre 2024, soit une période d'environ 651 jours (1,78 année).
-Cette couverture temporelle relativement longue permet :
-*   d'observer l'évolution des comportements de lecture,
-*   d'exploiter la récence des interactions,
-*   et de mettre en place des splits temporels *user-time* réalistes pour l'entraînement et l'évaluation des modèles.
-
-Dans la suite du projet, cette dimension temporelle est explicitement utilisée lors des splits d'entraînement/test afin d'éviter toute fuite d'information (*data leakage*).
-
-### 2.2 Vue d'ensemble du dataset
-
-![Statistiques du Dataset](docs/images/dataset_stats.png)
-
-Le dataset est constitué de :
-*   87 047 interactions
-*   7 838 utilisateurs uniques
-*   15 291 livres dans le catalogue, dont 15 109 ont au moins une interaction
-
-En moyenne, on observe :
-*   11,11 interactions par utilisateur
-*   5,76 interactions par livre
-
-La quasi-totalité du catalogue est utilisée (98,81% des livres apparaissent au moins une fois dans les interactions), ce qui indique une bonne couverture globale, tout en laissant apparaître une longue traîne d'items peu empruntés.
-
-### 2.3 Analyse des interactions côté utilisateurs
-
-**Résultats descriptifs**
-La distribution du nombre d'interactions par utilisateur est très hétérogène :
-*   Moyenne : 11,1
-*   Médiane : 6
-*   Minimum : 3
-*   Maximum : 385
-*   90e percentile : 24
-*   95e percentile : 38
-*   99e percentile : 84
-
-En termes de répartition :
-*   47,7% des utilisateurs ont 5 interactions ou moins
-*   71,7% des utilisateurs ont 10 interactions ou moins
-
-À l'inverse, une petite fraction d'utilisateurs très actifs concentre une part importante des interactions :
-*   Les 10% d'utilisateurs les plus actifs génèrent à eux seuls plus de 43% des interactions
-*   Les 1% les plus actifs dépassent individuellement les 84 interactions
-
-![Distribution Long Tail](docs/images/long_tail_distribution.png)
-
-**Analyse**
-Cette distribution illustre un phénomène classique de **long tail** côté utilisateurs.
-La majorité des utilisateurs ont un historique très limité, tandis qu'une minorité de "heavy readers" génère un volume disproportionné d'interactions.
-
-Cela a plusieurs implications :
-1.  Les modèles de *collaborative filtering* pur sont fortement biaisés vers les utilisateurs très actifs.
-2.  Une large part des utilisateurs se trouve en situation de *near cold start*, ce qui limite la qualité des recommandations basées uniquement sur l'historique.
-3.  Des approches hybrides ou *content-based* sont nécessaires pour fournir des recommandations pertinentes aux utilisateurs peu actifs.
-
-### 2.4 Analyse des interactions côté items (livres)
-
-**Résultats descriptifs**
-La distribution du nombre d'interactions par livre est également très déséquilibrée :
-*   Moyenne : 5,76
-*   Médiane : 4
-*   Minimum : 1
-*   Maximum : 380
-*   90e percentile : 9 (10% des livrent dépassent 9 intéractions)
-*   95e percentile : 12 (5% des livrent dépassent 12 intéractions)
-*   99e percentile : 29 (1% des livrent dépassent 29 intéractions)
-
-Concernant la popularité :
-*   1,19% des livres n'ont aucune interaction
-*   4,53% ont une seule interaction
-*   30,1% ont trois interactions ou moins
-*   68,3% ont cinq interactions ou moins
-
-La concentration de la popularité est marquée :
-*   23,6% des livres génèrent 50% des interactions
-*   59,0% des livres génèrent 80% des interactions
-
-**Analyse**
-Cette distribution met en évidence une longue traîne d'items très prononcée.
-La majorité des livres sont peu empruntés, tandis qu'un nombre limité d'ouvrages concentre l'essentiel de l'activité.
-
-Conséquences directes :
-*   De nombreux livres ne peuvent pas être correctement modélisés par des méthodes collaboratives.
-*   Une partie du catalogue (≈ 5,7%) ne peut jamais être recommandée par un CF pur, faute de signal suffisant.
-*   Les métadonnées (titres, sujets, auteur, etc..) jouent un rôle clé pour intégrer ces livres dans les recommandations.
-
-### 2.5 Sparsité de la matrice utilisateur x item
-
-![Matrice de Sparsité](docs/images/sparsity_matrix.png)
-
-La matrice utilisateur–livre a une taille théorique de :
-`7 838 × 15 291 ≈ 119,9 millions de cellules`
-
-Or, seules 87 047 cellules sont observées.
-Cela correspond à une **sparsité globale de 99,93%**, soit une densité effective de seulement **0,07%**.
-
-La sparsité est élevée aussi bien :
-*   côté utilisateurs (médiane ≈ 99,96%),
-*   que côté items (médiane ≈ 99,95%).
-
-**Analyse**
-Cette sparsité extrême constitue un défi majeur :
-*   Elle limite fortement la capacité des modèles collaboratifs à généraliser.
-*   Elle favorise le sur-apprentissage sur les utilisateurs et items les plus actifs.
-*   Elle justifie pleinement l'utilisation de modèles hybrides, combinant signaux collaboratifs, textuels et sémantiques.
-
-### 2.6 Cold start
-
-**Cold start utilisateurs**
-*   Aucun utilisateur n'a une seule interaction strictement isolée.
-*   En revanche, 31,2% des utilisateurs ont trois interactions ou moins.
-*   Ces utilisateurs génèrent seulement 8,4% des interactions totales.
-
-**Cold start items**
-*   1,19% des livres n'ont aucune interaction
-*   4,53% n'ont qu'une seule interaction
-*   30,1% ont trois interactions ou moins
-
-**Analyse**
-Le *cold start* est donc, surtout du côté des items.
-Une part importante du catalogue ne dispose pas de signal collaboratif exploitable, ce qui rend indispensables :
-*   les approches *content-based* (PM-Mini, embeddings)
-*   les stratégies hybrides
-
-### 2.7 Qualité et complétude des métadonnées
-
-L'analyse de `items.csv` montre une complétude variable selon les champs :
-*   Titre : 100% complet
-*   Auteur : 17,35% manquants
-*   Sujets : 14,54% manquants
-*   Éditeur : quasi entièrement complet (0,16% manquants)
-
-**Analyse**
-Si les titres sont systématiquement présents, une part non négligeable des livres manque d'informations sur les auteurs ou les sujets.
-Cela limite le potentiel des modèles *content-based* et justifie :
-*   l'usage d'embeddings sémantiques,
-*   voire l'enrichissement de métadonnées (cf. section Tooling & Cost Reflection).
-
-### 2.8 Analyse des auteurs
-
-*   12 343 auteurs uniques
-*   Moyenne de 2,16 auteurs par livre
-*   70,6% des auteurs n'apparaissent que sur un seul livre
-
-La distribution est très fragmentée, avec peu d'auteurs très populaires et une majorité d'auteurs rares.
-
-**Analyse**
-Cette structure rend les signaux bruts (comptes d'auteurs) peu robustes.
-Elle motive l'utilisation de features normalisées (ratios) et de signaux combinés avec d'autres dimensions (sujets, embeddings).
-
-### 2.9 Analyse des sujets
-
-*   24 356 sujets uniques
-*   Moyenne de 4 sujets par livre
-*   Maximum observé : 150 sujets pour un même livre
-*   14,5% des livres n'ont aucun sujet
-
-Les sujets sont extrêmement variés et faiblement concentrés : même les sujets les plus fréquents ne couvrent qu'une faible part du catalogue.
-
-**Analyse**
-Cette forte diversité thématique rend difficile l'exploitation directe des sujets sous forme catégorielle.
-Elle suggère :
-*   l'intérêt de regrouper les livres par similarité sémantique,
-*   l'utilisation d'embeddings ou de clustering latent pour capturer des thèmes globaux,
-*   plutôt qu'un encodage naïf des sujets.
-
-### 2.10 Synthèse EDA
-
-En résumé, l'EDA met en évidence :
-*   une sparsité extrême,
-*   une longue traîne marquée côté utilisateurs et items,
-*   un *cold start* structurel, en particulier pour les livres,
-*   une forte diversité sémantique des sujets,
-*   et une qualité de métadonnées hétérogène.
-
-Ces constats justifient pleinement les choix effectués dans la suite du projet :
-*   recours à des modèles hybrides,
-*   combinaison de CF, BM25 et embeddings,
-*   prise en compte de la temporalité,
-*   et ingénierie de features avancées pour dépasser les limites du collaborative filtering pur.
+Our team, **Moka Express**, consists of **Noah Issah, Marcelo Gonçalves, and Luka Mihajlovic**. throughout the project, we experimented with multiple recommendation approaches (generically referred to as ALS, BM25, PM-MiniLM models) and compared them to simple baselines, with a particular focus on understanding their behavior on this specific dataset rather than solely chasing the best possible leaderboard score. This report presents our data analysis, the different models we explored, the justification for our final design choices, and the main lessons learned during the competition.
 
 ---
 
-## 3. PERFORMANCE DE LA BASELINE
+## 2. DATA AND EXPLORATORY ANALYSIS (EDA)
 
-Un système de recommandation de référence est fourni dans le cadre du projet afin de servir de point de comparaison. Ce modèle de base repose sur une approche de filtrage collaboratif classique, utilisant uniquement l'historique des interactions utilisateur–livre, sans exploiter les métadonnées descriptives des ouvrages (titres, auteurs, sujets, etc.).
+### 2.1 General Data Description
 
-Ce recommender de référence atteint un score **MAP@10 de 0.15283**, qui constitue notre benchmark principal pour l'ensemble du projet. L'objectif n'est pas seulement d'atteindre ou de dépasser ce score, mais surtout de disposer d'un point de repère stable permettant de comparer différentes approches et de comprendre dans quels cas et pour quelles raisons certains modèles surpassent d'autres.
+Our recommendation system relies on two main data sources:
+*   `interactions.csv`: history of interactions between users and books
+*   `items.csv`: metadata describing the books in the catalog
 
-Dans la suite du projet, nous cherchons donc à égaler puis dépasser cette performance de base en testant plusieurs familles de modèles, incluant des méthodes collaboratives améliorées, des approches *content-based* et *embedding-based*, ainsi que des modèles hybrides combinant plusieurs sources de signal.
+The `interactions.csv` file contains one line per interaction, representing the fact that a user (`user_id`) borrowed a book (`item_id`) at a given time (`timestamp`). These interactions constitute the basis of the collaborative signal used by our models.
+
+The `items.csv` file contains one line per book and gathers distinct descriptive information such as:
+*   the title of the book,
+*   the author(s),
+*   the subjects (themes),
+*   the publisher.
+
+This metadata is essential for *content-based*, *embedding-based*, and hybrid approaches, especially to manage *cold start* situations.
+
+**Temporal Coverage**
+The interactions span from January 2, 2023, to October 14, 2024, representing a period of approximately 651 days (1.78 years).
+This relatively long temporal coverage allows us to:
+*   observe the evolution of reading behaviors,
+*   exploit the recency of interactions,
+*   and implement realistic *user-time* temporal splits for model training and evaluation.
+
+In the rest of the project, this temporal dimension is explicitly used during train/test splits to avoid any *data leakage*.
+
+### 2.2 Dataset Overview
+
+![Dataset Statistics](docs/images/dataset_stats.png)
+
+The dataset consists of:
+*   87,047 interactions
+*   7,838 unique users
+*   15,291 books in the catalog, of which 15,109 have at least one interaction
+
+On average, we observe:
+*   11.11 interactions per user
+*   5.76 interactions per book
+
+Almost the entire catalog is used (98.81% of books appear at least once in interactions), indicating good overall coverage, while still showing a long tail of infrequently borrowed items.
+
+### 2.3 User Interactions Analysis
+
+**Descriptive Results**
+The distribution of the number of interactions per user is very heterogeneous:
+*   Mean: 11.1
+*   Median: 6
+*   Minimum: 3
+*   Maximum: 385
+*   90th percentile: 24
+*   95th percentile: 38
+*   99th percentile: 84
+
+In terms of distribution:
+*   47.7% of users have 5 interactions or fewer
+*   71.7% of users have 10 interactions or fewer
+
+Conversely, a small fraction of very active users concentrates a significant portion of interactions:
+*   The top 10% most active users generate over 43% of interactions alone
+*   The top 1% most active users individually exceed 84 interactions
+
+![Long Tail Distribution](docs/images/long_tail_distribution.png)
+
+**Analysis**
+This distribution illustrates a classic **long tail** phenomenon on the user side.
+The majority of users have a very limited history, while a minority of "heavy readers" generate a disproportionate volume of interactions.
+
+This has several implications:
+1.  Pure *collaborative filtering* models are strongly biased towards very active users.
+2.  A large portion of users are in a *near cold start* situation, limiting the quality of recommendations based solely on history.
+3.  Hybrid or *content-based* approaches are necessary to provide relevant recommendations to less active users.
+
+### 2.4 Item (Book) Interactions Analysis
+
+**Descriptive Results**
+The distribution of the number of interactions per book is also very unbalanced:
+*   Mean: 5.76
+*   Median: 4
+*   Minimum: 1
+*   Maximum: 380
+*   90th percentile: 9 (10% of books exceed 9 interactions)
+*   95th percentile: 12 (5% of books exceed 12 interactions)
+*   99th percentile: 29 (1% of books exceed 29 interactions)
+
+Regarding popularity:
+*   1.19% of books have no interactions
+*   4.53% have only one interaction
+*   30.1% have three interactions or fewer
+*   68.3% have five interactions or fewer
+
+The concentration of popularity is marked:
+*   23.6% of books generate 50% of the interactions
+*   59.0% of books generate 80% of the interactions
+
+**Analysis**
+This distribution highlights a very pronounced long tail of items.
+The majority of books are rarely borrowed, while a limited number of works concentrate most of the activity.
+
+Direct consequences:
+*   Many books cannot be correctly modeled by collaborative methods.
+*   A part of the catalog (≈ 5.7%) can never be recommended by a pure CF model due to insufficient signal.
+*   Metadata (titles, subjects, author, etc.) plays a key role in integrating these books into recommendations.
+
+### 2.5 Sparsity of the User x Item Matrix
+
+![Sparsity Matrix](docs/images/sparsity_matrix.png)
+
+The user–book matrix has a theoretical size of:
+`7,838 × 15,291 ≈ 119.9 million cells`
+
+However, only 87,047 cells are observed.
+This corresponds to a **global sparsity of 99.93%**, or an effective density of only **0.07%**.
+
+Sparsity is high both:
+*   on the user side (median ≈ 99.96%),
+*   and on the item side (median ≈ 99.95%).
+
+**Analysis**
+This extreme sparsity constitutes a major challenge:
+*   It strongly limits the ability of collaborative models to generalize.
+*   It favors overfitting on the most active users and items.
+*   It fully justifies the use of hybrid models, combining collaborative, textual, and semantic signals.
+
+### 2.6 Cold Start
+
+**User Cold Start**
+*   No user has a strictly isolated single interaction.
+*   However, 31.2% of users have three interactions or fewer.
+*   These users generate only 8.4% of total interactions.
+
+**Item Cold Start**
+*   1.19% of books have no interactions
+*   4.53% have only one interaction
+*   30.1% have three interactions or fewer
+
+**Analysis**
+The *cold start* is therefore primarily on the item side.
+A significant part of the catalog does not have exploitable collaborative signal, making essential:
+*   *content-based* approaches (PM-Mini, embeddings)
+*   hybrid strategies
+
+### 2.7 Metadata Quality and Completeness
+
+The analysis of `items.csv` shows variable completeness depending on the fields:
+*   Title: 100% complete
+*   Author: 17.35% missing
+*   Subjects: 14.54% missing
+*   Publisher: almost entirely complete (0.16% missing)
+
+**Analysis**
+While titles are systematically present, a non-negligible portion of books lack information on authors or subjects.
+This limits the potential of *content-based* models and justifications:
+*   the use of semantic embeddings,
+*   or even metadata enrichment (see Tooling & Cost Reflection section).
+
+### 2.8 Author Analysis
+
+*   12,343 unique authors
+*   Average of 2.16 authors per book
+*   70.6% of authors appear on only one book
+
+The distribution is very fragmented, with few very popular authors and a majority of rare authors.
+
+**Analysis**
+This structure makes raw signals (author counts) not very robust.
+It motivates the use of normalized features (ratios) and combined signals with other dimensions (subjects, embeddings).
+
+### 2.9 Subject Analysis
+
+*   24,356 unique subjects
+*   Average of 4 subjects per book
+*   Maximum observed: 150 subjects for a single book
+*   14.5% of books have no subjects
+
+Subjects are extremely varied and weakly concentrated: even the most frequent subjects cover only a small part of the catalog.
+
+**Analysis**
+This strong thematic diversity makes it difficult to directly exploit subjects in categorical form.
+It suggests:
+*   the interest in grouping books by semantic similarity,
+*   the use of embeddings or latent clustering to capture global themes,
+*   rather than a naive encoding of subjects.
+
+### 2.10 EDA Synthesis
+
+In summary, the EDA highlights:
+*   extreme sparsity,
+*   a marked long tail on both user and item sides,
+*   structural *cold start*, particularly for books,
+*   strong semantic diversity of subjects,
+*   and heterogeneous metadata quality.
+
+These findings fully justify the choices made in the rest of the project:
+*   recourse to hybrid models,
+*   combination of CF, BM25, and embeddings,
+*   consideration of temporality,
+*   and advanced feature engineering to overcome the limits of pure collaborative filtering.
 
 ---
 
-## 4. MODÈLES DÉVELOPPÉS
+## 3. BASELINE PERFORMANCE
 
-### 4.1 Stratégie globale et démarche itérative
+A reference recommendation system is provided as part of the project to serve as a comparison point. This base model relies on a classic collaborative filtering approach, using only the history of user–book interactions, without exploiting the descriptive metadata of the works (titles, authors, subjects, etc.).
 
-Les résultats de l'Exploratory Data Analysis ont mis en évidence plusieurs contraintes majeures : une sparsité extrême de la matrice utilisateur–livre, une longue traîne marquée côté items, ainsi qu'un cold start structurel, en particulier pour les livres peu empruntés. Dans ce contexte, aucun modèle unique ne permet de capter l'ensemble des signaux disponibles.
+This reference recommender achieves a **MAP@10 score of 0.15283**, which constitutes our main benchmark for the entire project. The goal is not only to match or exceed this score but primarily to have a stable reference point to compare different approaches and understand in which cases and why certain models outperform others.
 
-Nous avons donc adopté une stratégie itérative en plusieurs phases, visant à construire progressivement un système de recommandation capable de combiner des signaux collaboratifs et des signaux sémantiques :
-1.  Tester et optimiser plusieurs modèles individuels, afin d'identifier leurs forces et faiblesses respectives.
-2.  Combiner les meilleurs modèles collaboratifs via une approche hybride de type stacking.
-3.  Enrichir ce modèle hybride avec un modèle *content-based* à base d'embeddings, afin de capter des signaux complémentaires et mieux traiter la longue traîne et le cold start.
+In the remainder of the project, we therefore seek to equal and then exceed this baseline performance by testing several families of models, including enhanced collaborative methods, *content-based* and *embedding-based* approaches, as well as hybrid models combining multiple signal sources.
 
-Tout au long du projet, nous distinguons clairement :
-*   une phase d'**expérimentation**, avec évaluation locale via un split temporel user–time (80/20),
-*   et une phase de **production**, où les modèles sélectionnés sont réentraînés sur 100% des données pour générer les soumissions Kaggle.
+---
 
-### 4.2 Phase 1 – Modèles individuels
+## 4. DEVELOPED MODELS
 
-#### 4.2.1 ALS – Filtrage collaboratif par factorisation matricielle
-Le modèle **ALS (Alternating Least Squares)** est utilisé pour apprendre des représentations latentes des utilisateurs et des livres à partir des interactions implicites. Chaque utilisateur et chaque item est projeté dans un espace latent de dimension réduite, et la recommandation repose sur la similarité entre ces vecteurs.
+### 4.1 Global Strategy and Iterative Approach
 
-Dans notre projet, ALS est entraîné exclusivement sur `interactions.csv`, sans utiliser aucune métadonnée. Il s'agit donc d'un filtrage collaboratif pur, particulièrement efficace pour les utilisateurs actifs.
+The results of the Exploratory Data Analysis highlighted several major constraints: extreme sparsity of the user–book matrix, a marked long tail on the item side, as well as a structural cold start, particularly for infrequently borrowed books. In this context, no single model can capture all available signals.
 
-Un grid search approfondi a été mené sur :
-*   le nombre de facteurs latents,
-*   le paramètre de confiance (alpha),
-*   la régularisation,
-*   le nombre d'itérations.
+We therefore adopted an iterative strategy in several phases, aiming to progressively build a recommendation system capable of combining collaborative signals and semantic signals:
+1.  Test and optimize several individual models to identify their respective strengths and weaknesses.
+2.  Combine the best collaborative models via a hybrid stacking approach.
+3.  Enrich this hybrid model with an *embedding-based* content model to capture complementary signals and better handle the long tail and cold start.
 
-Les meilleurs résultats locaux ont été obtenus avec :
-*   500 facteurs latents,
+Throughout the project, we clearly distinguish:
+*   an **experimentation** phase, with local evaluation via a user–time temporal split (80/20),
+*   and a **production** phase, where selected models are retrained on 100% of the data to generate Kaggle submissions.
+
+### 4.2 Phase 1 – Individual Models
+
+#### 4.2.1 ALS – Collaborative Filtering by Matrix Factorization
+The **ALS (Alternating Least Squares)** model is used to learn latent representations of users and books from implicit interactions. Each user and each item is projected into a reduced-dimensional latent space, and the recommendation relies on the similarity between these vectors.
+
+In our project, ALS is trained exclusively on `interactions.csv`, without using any metadata. It is therefore pure collaborative filtering, particularly effective for active users.
+
+A deep grid search was conducted on:
+*   the number of latent factors,
+*   the confidence parameter (alpha),
+*   regularization,
+*   the number of iterations.
+
+The best local results were obtained with:
+*   500 latent factors,
 *   alpha = 80,
-*   régularisation = 0.001,
-*   20 itérations,
+*   regularization = 0.001,
+*   20 iterations,
 
-atteignant un **MAP@10 local de 0.18315** avec un split temporel user–time.
-Pour la soumission Kaggle, le script `ALS_Submission_Final.py` réentraîne ensuite le modèle sur 100% des interactions, ce qui permet d'exploiter l'intégralité du signal disponible.
+achieving a **local MAP@10 of 0.18315** with a user–time temporal split.
+For the Kaggle submission, the script `ALS_Submission_Final.py` then retrains the model on 100% of interactions, allowing it to exploit all available signal.
 
-**Analyse**
-ALS capture efficacement les préférences latentes des utilisateurs fréquents, mais souffre fortement du cold start et de la sparsité. Pris isolément, il ne permet pas de couvrir correctement la longue traîne du catalogue.
+**Analysis**
+ALS effectively captures the latent preferences of frequent users but suffers heavily from cold start and sparsity. Taken in isolation, it fails to correctly cover the catalog's long tail.
 
-#### 4.2.2 BM25 – Filtrage collaboratif item-based (co-occurrences)
-Bien que son nom puisse prêter à confusion, le modèle BM25 utilisé dans notre projet est un modèle de filtrage collaboratif *item-based*, et non un modèle *content-based*.
+#### 4.2.2 BM25 – Item-Based Collaborative Filtering (Co-occurrences)
+Although its name might be confusing, the BM25 model used in our project is an *item-based* collaborative filtering model, not a *content-based* model.
 
-Il repose sur l'implémentation `BM25Recommender` de la librairie `implicit` et est entraîné sur la matrice utilisateur × item construite à partir de `interactions.csv` :
-*   lignes : utilisateurs
-*   colonnes : livres
-*   valeurs : feedback implicite (emprunt)
+It relies on the `BM25Recommender` implementation from the `implicit` library and is trained on the user × item matrix constructed from `interactions.csv`:
+*   rows: users
+*   columns: books
+*   values: implicit feedback (borrow)
 
-Le modèle apprend des similarités item–item basées uniquement sur les co-occurrences d'emprunts. Autrement dit, deux livres sont considérés comme similaires s'ils sont fréquemment empruntés par les mêmes utilisateurs.
-Les métadonnées présentes dans `items.csv` (titre, auteurs, sujets) ne sont pas utilisées par ce modèle ; elles servent uniquement à dimensionner la matrice. Dans ce contexte, BM25 est donc un **K-nearest neighbors item-based**, pondéré par une formule inspirée de BM25 en recherche d'information.
+The model learns item–item similarities based solely on borrow co-occurrences. In other words, two books are considered similar if they are frequently borrowed by the same users.
+The metadata present in `items.csv` (title, authors, subjects) is not used by this model; it only serves to dimension the matrix. In this context, BM25 is essentially an **item-based K-nearest neighbors**, weighted by a formula inspired by BM25 in information retrieval.
 
-Les hyperparamètres :
-*   **K** contrôle la taille du voisinage,
-*   **K1** et **B** contrôlent la pondération de type BM25.
+Hyperparameters:
+*   **K** controls the neighborhood size,
+*   **K1** and **B** control the BM25-type weighting.
 
-Un grid search a montré que des valeurs autour de :
+A grid search showed that values around:
 *   K ≥ 500,
 *   K1 ≈ 2.5,
 *   B ≈ 0.1–0.2
 
-donnaient les meilleurs résultats, avec un **MAP@10 local proche de 0.193**, faisant de BM25 le meilleur modèle individuel.
-Le script `BM25_Submission_Final.py` réentraîne ensuite le modèle sur 100% des interactions pour la soumission Kaggle.
+gave the best results, with a **local MAP@10 close to 0.193**, making BM25 the best individual model.
+The script `BM25_Submission_Final.py` then retrains the model on 100% of interactions for the Kaggle submission.
 
-**Analyse**
-BM25 est particulièrement robuste face au cold start des items, car il exploite directement les co-emprunts. En revanche, il ne capture pas de préférences latentes complexes et reste limité à des relations locales item-item.
+**Analysis**
+BM25 is particularly robust against item cold start because it directly exploits co-borrows. However, it does not capture complex latent preferences and remains limited to local item-item relationships.
 
-#### 4.2.3 PM-MiniLM – Modèle content-based par embeddings sémantiques
-Afin de capter des signaux absents du filtrage collaboratif, nous avons implémenté un modèle *content-based* basé sur des embeddings sémantiques. Les livres sont représentés à l'aide du modèle `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2`, choisi spécifiquement car une grande partie du catalogue est en langue française.
+#### 4.2.3 PM-MiniLM – Semantic Embedding Content-Based Model
+To capture signals absent from collaborative filtering, we implemented a *content-based* model based on semantic embeddings. Books are represented using the `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` model, chosen specifically because a large part of the catalog is in French.
 
-Les embeddings sont générés à partir des métadonnées textuelles (titres, sujets concaténés). Les profils utilisateurs sont construits par agrégation des embeddings des livres déjà empruntés (moyenne ou pondération temporelle), puis la recommandation repose sur une similarité cosinus.
+Embeddings are generated from textual metadata (titles, concatenated subjects). User profiles are built by aggregating the embeddings of previously borrowed books (mean or temporal weighting), and then recommendation relies on cosine similarity.
 
-Le meilleur score local atteint **MAP@10 ≈ 0.150**, inférieur aux modèles CF, mais ce modèle apporte un signal sémantique complémentaire, notamment pour :
-*   les livres peu ou jamais empruntés,
-*   les utilisateurs avec peu d'historique.
+The best local score reaches **MAP@10 ≈ 0.150**, lower than CF models, but this model provides a complementary semantic signal, notably for:
+*   rarely or never borrowed books,
+*   users with little history.
 
-Le script `PM_Submission1.py` applique ensuite ce modèle sur l'ensemble des données pour la soumission.
+The script `PM_Submission1.py` then applies this model on the entire dataset for submission.
 
-**Analyse**
-Pris seul, ce modèle est moins performant, mais il joue un rôle clé dans la couverture de la longue traîne et dans la diversité des recommandations.
+**Analysis**
+Taken alone, this model performs worse, but it plays a key role in covering the long tail and in recommendation diversity.
 
-### 4.3 Phase 2 – Modèle hybride BM25 + ALS (Stacking)
+### 4.3 Phase 2 – Hybrid Model BM25 + ALS (Stacking)
 
-Après avoir identifié BM25 et ALS comme les deux meilleurs modèles collaboratifs, nous avons cherché à combiner leurs forces via une approche de **stacking** (learning-to-rank).
-Le principe du stacking est de ne plus combiner les modèles avec des pondérations fixes, mais de laisser un modèle supervisé apprendre quand faire confiance à chaque signal.
+After identifying BM25 and ALS as the two best collaborative models, we sought to combine their strengths via a **stacking** (learning-to-rank) approach.
+The principle of stacking is to no longer combine models with fixed weights, but to let a supervised model learn when to trust each signal.
 
-Concrètement :
-1.  BM25 et ALS génèrent chacun une liste de candidats pour chaque utilisateur.
-2.  Pour chaque candidat, nous extrayons des features (scores et rangs BM25/ALS).
-3.  Un `HistGradientBoostingClassifier` apprend à prédire la probabilité qu'un candidat soit pertinent.
+Concretely:
+1.  BM25 and ALS each generate a list of candidates for each user.
+2.  For each candidate, we extract features (scores and ranks BM25/ALS).
+3.  A `HistGradientBoostingClassifier` learns to predict the probability that a candidate is relevant.
 
-Ce modèle agit comme un juge, capable d'arbitrer entre :
-*   la robustesse item-based de BM25,
-*   la capacité d'ALS à modéliser des préférences latentes.
+This model acts as a judge, capable of arbitrating between:
+*   the item-based robustness of BM25,
+*   ALS's ability to model latent preferences.
 
-Le modèle hybride BM25 + ALS atteint un **MAP@10 local de 0.19726**.
-Le script `Stacking_Submission_Final.py` réentraîne ensuite BM25, ALS et le stacker sur 100% des données, produisant une soumission Kaggle avec un MAP@10 de **0.16199**.
+The hybrid BM25 + ALS model reaches a **local MAP@10 of 0.19726**.
+The script `Stacking_Submission_Final.py` then retrains BM25, ALS, and the stacker on 100% of the data, producing a Kaggle submission with a MAP@10 of **0.16199**.
 
-### 4.4 Phase 3 – Modèle hybride ultime (CF + Content)
+### 4.4 Phase 3 – Ultimate Hybrid Model (CF + Content)
 
-Le modèle hybride ultime représente l’aboutissement de notre démarche. Il repose sur une architecture en deux étapes, inspirée des approches de *learning-to-rank* utilisées dans les systèmes de recommandation à grande échelle.
+The ultimate hybrid model represents the culmination of our approach. It relies on a two-step architecture, inspired by *learning-to-rank* approaches used in large-scale recommendation systems.
 
-Dans un premier temps, le modèle génère pour chaque utilisateur une courte liste de candidats plausibles, d’environ une centaine de livres. Cette sélection initiale est produite à partir de deux modèles collaboratifs complémentaires. Le modèle ALS capte des préférences latentes globales en s’appuyant sur les comportements d’utilisateurs similaires, tandis que le modèle BM25, dans sa version item-based, exploite les co-occurrences d’emprunts pour identifier des livres fréquemment empruntés ensemble. Cette phase de sélection permet de réduire fortement l’espace de recherche tout en conservant des candidats pertinents.
+First, the model generates a short list of plausible candidates for each user, about a hundred books. This initial selection is produced from two complementary collaborative models. The ALS model captures global latent preferences by relying on the behaviors of similar users, while the BM25 model, in its item-based version, exploits borrow co-occurrences to identify books frequently borrowed together. This selection phase significantly reduces the search space while retaining relevant candidates.
 
-Dans un second temps, cette liste de candidats est réordonnée par un modèle supervisé jouant le rôle de “juge”, entraîné via une approche de stacking. Ce modèle apprend à estimer la probabilité qu’un utilisateur emprunte réellement un livre en combinant plusieurs types de signaux. Il utilise à la fois les scores et les rangs fournis par ALS et BM25, la similarité sémantique issue du modèle PM-MiniLM entre le profil de l’utilisateur et le livre candidat, ainsi que des informations comportementales liées aux auteurs et aux sujets. Ces signaux sont enrichis par des features normalisées sous forme de ratios, qui permettent de mesurer l’intensité des préférences, et par une version allégée des embeddings de contenu, limitée aux quatre premières dimensions après réduction PCA.
+Second, this list of candidates is re-ranked by a supervised model acting as a "judge", trained via a stacking approach. This model learns to estimate the probability that a user actually borrows a book by combining multiple types of signals. It uses both the scores and ranks provided by ALS and BM25, the semantic similarity derived from the PM-MiniLM model between the user's profile and the candidate book, as well as behavioral information related to authors and subjects. These signals are enriched by normalized features in the form of ratios, which allow measuring preference intensity, and by a lighter version of content embeddings, limited to the first four dimensions after PCA reduction.
 
-Les embeddings sémantiques sont générés à partir des titres et des sujets des livres à l’aide de PM-MiniLM, puis compressés par PCA afin de conserver les grands axes thématiques tout en réduisant le bruit et le risque de sur-apprentissage. Cette intégration s’avère particulièrement utile pour améliorer les recommandations concernant les livres peu empruntés et les utilisateurs disposant d’un historique limité, là où les modèles collaboratifs seuls atteignent leurs limites.
+Semantic embeddings are generated from book titles and subjects using PM-MiniLM, then compressed by PCA to retain major thematic axes while reducing noise and overfitting risk. This integration proves particularly useful for improving recommendations concerning rarely borrowed books and users with limited history, where collaborative models alone reach their limits.
 
-Le modèle de stacking, implémenté à l’aide d’un `HistGradientBoostingClassifier`, apprend ainsi quand et comment pondérer chaque signal, plutôt que de combiner les modèles selon des règles fixes. En phase de production, l’ensemble du pipeline est réentraîné sur la totalité des données disponibles, puis utilisé pour classer les candidats et produire les dix recommandations finales pour chaque utilisateur.
+The stacking model, implemented using a `HistGradientBoostingClassifier`, thus learns when and how to weight each signal, rather than combining models according to fixed rules. In the production phase, the entire pipeline is retrained on all available data, then used to rank candidates and produce the final ten recommendations for each user.
 
-Ce modèle hybride ultime atteint un **score MAP@10 de 0.16673** sur Kaggle, qui correspond à notre meilleure performance finale. Il illustre clairement que ce n’est pas la performance d’un modèle pris isolément, mais bien la combinaison intelligente de signaux collaboratifs et content-based, qui permet de capter un maximum d’information et d’améliorer durablement la qualité des recommandations.
+This ultimate hybrid model achieves a **MAP@10 score of 0.16673** on Kaggle, which corresponds to our best final performance. It clearly illustrates that it is not the performance of any single model taken in isolation, but rather the intelligent combination of collaborative and content-based signals, that allows capturing the maximum amount of information and sustainably improving recommendation quality.
 
 ---
 
-## 5. GAINS DE PERFORMANCE
+## 5. PERFORMANCE GAINS
 
-Le modèle baseline fourni par les enseignants, basé sur un filtrage collaboratif classique, atteint un MAP@10 de 0.15283. Ce score constitue notre point de référence tout au long du projet.
-Notre approche repose sur une progression méthodique et itérative, où chaque modèle est d'abord évalué individuellement, puis combiné afin de maximiser la quantité et la diversité des signaux exploités. Les résultats Kaggle obtenus illustrent clairement cette montée en performance.
+The baseline model provided by the instructors, based on classic collaborative filtering, achieves a MAP@10 of 0.15283. This score constitutes our reference point throughout the project.
+Our approach relies on a methodical and iterative progression, where each model is first evaluated individually, then combined to maximize the quantity and diversity of exploited signals. The Kaggle results obtained clearly illustrate this rise in performance.
 
-### 5.1 Évolution des performances (MAP@10 Kaggle)
+### 5.1 Performance Evolution (MAP@10 Kaggle)
 
-![Progression des Modèles](docs/images/model_progression.png)
+![Model Progression](docs/images/model_progression.png)
 
 1.  **Content-Based – PM-MiniLM-L12**
     *   **MAP@10 = 0.10861** (–28.9% vs baseline)
-    *   Pris isolément, le modèle content-based est nettement en dessous du baseline. Ce résultat était attendu : notre hypothèse initiale n'était pas d'en faire un modèle autonome performant, mais de l'utiliser comme source de signal sémantique complémentaire, notamment pour la longue traîne et le cold start.
+    *   Taken in isolation, the content-based model is significantly below the baseline. This result was expected: our initial hypothesis was not to make it a high-performing standalone model, but to use it as a source of complementary semantic signal, especially for the long tail and cold start.
 
-2.  **ALS (CF pur, meilleurs paramètres)**
+2.  **ALS (Pure CF, best parameters)**
     *   **MAP@10 = 0.15203** (–0.5% vs baseline)
-    *   Malgré de bonnes performances locales, ALS seul ne parvient pas à dépasser le baseline sur Kaggle. Cela confirme les limites du filtrage collaboratif latent pur dans un contexte très sparse.
+    *   Despite good local performance, ALS alone fails to beat the baseline on Kaggle. This confirms the limits of pure latent collaborative filtering in a very sparse context.
 
-3.  **BM25 (CF item-based, Grid Search)**
+3.  **BM25 (Item-based CF, Grid Search)**
     *   **MAP@10 = 0.16018** (+4.8% vs baseline)
-    *   BM25, utilisé comme modèle de filtrage collaboratif item-based fondé sur les co-occurrences d'emprunts, surpasse clairement le baseline. Sa robustesse face au cold start des items et à la longue traîne explique cette amélioration, bien qu'il reste limité à des relations locales item–item.
+    *   BM25, used as an item-based collaborative filtering model based on borrow co-occurrences, clearly outperforms the baseline. Its robustness to item cold start and the long tail explains this improvement, although it remains limited to local item–item relationships.
 
 4.  **Hybrid Stacking – BM25 + ALS**
     *   **MAP@10 = 0.16199** (+6.0% vs baseline)
-    *   La combinaison de deux modèles CF complémentaires permet un gain supplémentaire. Le stacking apprend à arbitrer entre la similarité item-based de BM25 et les préférences latentes capturées par ALS, produisant des recommandations plus équilibrées.
+    *   The combination of two complementary CF models yields additional gain. Stacking learns to arbitrate between BM25's item-based similarity and the latent preferences captured by ALS, producing more balanced recommendations.
 
 5.  **Hybrid Stacking (Ultimate) – BM25 + ALS + PM-MiniLM**
     *   **MAP@10 = 0.16673** (+9.1% vs baseline)
-    *   L'intégration du modèle content-based PM-MiniLM dans le stacking confirme notre hypothèse centrale : même si PM-MiniLM est peu performant seul, il apporte un signal sémantique décisif lorsqu'il est combiné aux modèles collaboratifs. Ce modèle constitue notre meilleure performance finale.
+    *   The integration of the content-based PM-MiniLM model into the stacking confirms our central hypothesis: even if PM-MiniLM performs poorly alone, it brings a decisive semantic signal when combined with collaborative models. This model constitutes our best final performance.
 
-### 5.2 Analyse globale
+### 5.2 Global Analysis
 
-Ces résultats montrent que les gains de performance ne proviennent pas d'un modèle unique, mais bien de la combinaison intelligente de signaux complémentaires :
-*   co-occurrences robustes et locales (BM25),
-*   préférences latentes globales (ALS),
-*   similarités sémantiques profondes issues du contenu (PM-MiniLM).
+These results show that performance gains do not come from a single model, but from the intelligent combination of complementary signals:
+*   robust and local co-occurrences (BM25),
+*   global latent preferences (ALS),
+*   deep semantic similarities derived from content (PM-MiniLM).
 
-Couplée à une stratégie rigoureuse d'expérimentation locale (grid search, split temporel) puis de ré-entraînement sur 100% des données pour la soumission Kaggle, cette approche hybride permet de dépasser durablement les limites du filtrage collaboratif classique, tant en performance qu'en capacité de généralisation.
+Coupled with a rigorous strategy of local experimentation (grid search, temporal split) then retraining on 100% of data for the Kaggle submission, this hybrid approach allows sustainably overcoming the limits of classic collaborative filtering, both in performance and generalization capacity.
 
-### 5.3 ANALYSE QUALITATIVE
+### 5.3 QUALITATIVE ANALYSIS
 
-Nous avons audité le modèle sur de vrais utilisateurs pour vérifier son comportement au-delà des simples métriques.
+We audited the model on real users to verify its behavior beyond simple metrics.
 
-#### Cas de Succès (Correspondance Sémantique)
+#### ✅ Success Cases (Semantic Match)
 
-**Utilisateur 2757 : L'Expert Juridique**
-*   **Historique** : *Droit européen des droits de l'homme*, *Migrationsrecht*, *Constitution fédérale*.
-*   **Recommandation** : *Code annoté de droit des migrations*.
-*   **Analyse** : Le modèle a correctement identifié une niche très spécifique (Droit des migrations) et a recommandé un ouvrage de référence, démontrant de fortes capacités basées sur le contenu ("Content-Based").
+**User 2757: The Legal Expert**
+*   **History**: *European Human Rights Law*, *Migrationsrecht*, *Federal Constitution*.
+*   **Recommendation**: *Annotated Code of Migration Law*.
+*   **Analysis**: The model correctly identified a very specific niche (Migration Law) and recommended a reference work, demonstrating strong capabilities based on content ("Content-Based").
 
-**Utilisateur 6820 : Le Passionné d'Histoire**
-*   **Historique** : *La colonisation expliquée à tous*, *Atlas des premières colonisations*.
-*   **Recommandation** : *Eurafrique : aux origines coloniales de l'Union européenne*.
-*   **Analyse** : Au lieu de suggérer un duplicata générique, le modèle a proposé un livre explorant un angle politique connexe, faisant preuve de sérendipité (découverte inattendue mais pertinente).
+**User 6820: The History Enthusiast**
+*   **History**: *Colonization Explained to All*, *Atlas of First Colonizations*.
+*   **Recommendation**: *Eurafrique: Colonial Origins of the European Union*.
+*   **Analysis**: Instead of suggesting a generic duplicate, the model proposed a book exploring a related political angle, demonstrating serendipity (unexpected but relevant discovery).
 
-#### Analyse des Échecs (Limitations)
+#### ❌ Failure Analysis (Limitations)
 
-**Utilisateur 6246 : La "Confusion des Genres"**
-*   **Historique** : A lu 5 volumes de la saga de SF/Space Opera *Red Rising*.
-*   **Recommandation** : *À contre-sens* (Romance Ados / Drame).
-*   **Diagnostic** : Probablement un faux positif lié aux métadonnées. Le modèle a matché des mots-clés comme "saga" ou "jeune adulte" sans distinguer le contexte "Science-Fiction", soulignant une limite des fonctionnalités purement TF-IDF/BM25.
+**User 6246: The "Genre Confusion"**
+*   **History**: Read 5 volumes of the SF/Space Opera saga *Red Rising*.
+*   **Recommendation**: *À contre-sens* (Teen Romance / Drama).
+*   **Diagnostic**: Probably a false positive related to metadata. The model matched keywords like "saga" or "young adult" without distinguishing the "Science Fiction" context, highlighting a limitation of purely TF-IDF/BM25 features.
 
-**Utilisateur 5671 : La Victime de la "Dirty Data"**
-*   **Historique** : Manuels de chimie (*Principes de chimie*).
-*   **Recommandation** : *"Numéro de document erroné lors de l'inscription..."*
-*   **Diagnostic** : Ceci met en lumière des problèmes de qualité des données. La base de données contient des entrées erronées où des messages d'erreur système ont été enregistrés comme titres de livres. Le modèle, ne trouvant pas de meilleure correspondance, a fait remonter ce bruit.
+**User 5671: The "Dirty Data" Victim**
+*   **History**: Chemistry manuals (*Principles of Chemistry*).
+*   **Recommendation**: *"Incorrect document number during registration..."*
+*   **Diagnostic**: This highlights data quality issues. The database contains erroneous entries where system error messages were recorded as book titles. The model, finding no better match, surfaced this noise.
 
 ---
 
-## 6. OUTILS, IA GÉNÉRATIVE ET CONTRAINTES OFFLINE
+## 6. TOOLS, GENERATIVE AI, AND OFFLINE CONSTRAINTS
 
-### 6.1 Stack technique et bibliothèques
+### 6.1 Technical Stack and Libraries
 
-Notre système de recommandation a été développé entièrement en Python 3.8+ en utilisant un écosystème standard de bibliothèques open-source en machine learning et data science.
+Our recommendation system was developed entirely in Python 3.8+ using a standard ecosystem of open-source machine learning and data science libraries.
 
-**Bibliothèques principales :**
+**Main Libraries:**
 *   **implicit (0.7.2)**
-    *   Implémentation optimisée de l'algorithme ALS (Alternating Least Squares) pour le filtrage collaboratif sur données implicites. Cette bibliothèque utilise des calculs matriciels hautement optimisés via Cython, permettant d'entraîner un modèle à 500 facteurs sur 87 000 interactions en moins de 2 minutes.
+    *   Optimized implementation of the ALS (Alternating Least Squares) algorithm for collaborative filtering on implicit data. This library uses highly optimized matrix calculations via Cython, allowing training a model with 500 factors on 87,000 interactions in less than 2 minutes.
 *   **scikit-learn (1.3.0)**
-    *   Utilisée pour plusieurs composants critiques :
-    *   `HistGradientBoostingClassifier` pour le modèle de stacking final
-    *   PCA pour la réduction dimensionnelle des embeddings (384 → 32 dimensions)
-    *   `GroupShuffleSplit` pour la validation croisée respectant les groupes d'utilisateurs
-    *   Métriques d'évaluation personnalisées
+    *   Used for several critical components:
+    *   `HistGradientBoostingClassifier` for the final stacking model
+    *   PCA for dimensional reduction of embeddings (384 → 32 dimensions)
+    *   `GroupShuffleSplit` for cross-validation respecting user groups
+    *   Custom evaluation metrics
 *   **sentence-transformers (2.2.2)**
-    *   Framework basé sur PyTorch pour générer les embeddings sémantiques des livres. Le modèle `paraphrase-multilingual-MiniLM-L12-v2` produit des vecteurs de 384 dimensions capturant le sens des titres et sujets dans un contexte multilingue.
+    *   PyTorch-based framework to generate semantic embeddings of books. The `paraphrase-multilingual-MiniLM-L12-v2` model produces 384-dimensional vectors capturing the meaning of titles and subjects in a multilingual context.
 *   **pandas (2.0.3) & numpy (1.24.3)**
-    *   Manipulation de données tabulaires et calculs vectorisés. Essentiels pour gérer 15 291 livres, 7 838 utilisateurs et ~280 000 paires candidates générées.
+    *   Tabular data manipulation and vectorized calculations. Essential for managing 15,291 books, 7,838 users, and ~280,000 generated candidate pairs.
 *   **Flask (2.3.0)**
-    *   Framework web léger pour la démonstration interactive du système via une interface utilisateur simple (optionnel, non requis pour la soumission).
+    *   Lightweight web framework for the interactive demonstration of the system via a simple user interface (optional, not required for submission).
 
-**Environnement de développement :**
-*   **Jupyter Notebook** : Expérimentation rapide et prototypage des différents modèles
-*   **Git/GitHub** : Versionnage du code et collaboration d'équipe
-*   **VSCode** : Éditeur principal pour les scripts de production
+**Development Environment:**
+*   **Jupyter Notebook**: Rapid experimentation and prototyping of different models
+*   **Git/GitHub**: Code versioning and team collaboration
+*   **VSCode**: Main editor for production scripts
 
-**Infrastructure de calcul :**
-*   **CPU uniquement** : Aucun GPU nécessaire (entraînement ALS + BM25 + stacking < 30 minutes sur un laptop standard)
-*   **RAM** : ~8GB recommandés pour charger confortablement les matrices creuses et les embeddings
-*   **Stockage** : ~200MB pour les datasets + embeddings + modèles entraînés
+**Computing Infrastructure:**
+*   **CPU Only**: No GPU needed (training ALS + BM25 + stacking < 30 minutes on a standard laptop)
+*   **RAM**: ~8GB recommended to comfortably load sparse matrices and embeddings
+*   **Storage**: ~200MB for datasets + embeddings + trained models
 
-### 6.2 Utilisation de l'IA générative
+### 6.2 Use of Generative AI
 
-Conformément aux recommandations académiques, nous documentons de manière transparente l'utilisation de Large Language Models (LLMs) comme assistants de développement durant ce projet.
+In accordance with academic recommendations, we transparently document the use of Large Language Models (LLMs) as development assistants during this project.
 
-**Outils d'IA générative utilisés :**
-*   Gemini 3 pro et Claude (Sonnet 3.5) : Assistance au développement, debugging et documentation
+**Generative AI Tools Used:**
+*   Gemini 3 pro and Claude (Sonnet 3.5): Assistance with development, debugging, and documentation
 
-**Contributions spécifiques de l'IA :**
-1.  **Architecture et Design Patterns**
-    *   Suggestion de l'approche *Generate-then-Rank* (génération de candidats → ré-ranking) comme paradigme scalable
-    *   Recommandation de séparer les scripts en modules distincts (embeddings, candidats, stacking)
-    *   Explication des compromis entre ALS et SVD pour le filtrage collaboratif implicite
-2.  **Debugging et Optimisation**
-    *   Identification d'un goulot d'étranglement dans les calculs de similarité cosinus (suggestion d'utiliser `scipy.sparse` au lieu de boucles Python)
-    *   Correction d'un bug subtil dans le découpage temporel (utilisateurs avec 1 seule interaction causaient une division par zéro)
-    *   Explication de pourquoi la validation croisée standard fuit les données utilisateur (nécessité de `GroupShuffleSplit`)
-3.  **Documentation et Clarté du Code**
-    *   Génération de docstrings détaillées pour les fonctions principales
-    *   Suggestions de noms de variables plus explicites (ex : `user_profile_embedding` au lieu de `up_emb`)
-    *   Aide à la rédaction des commentaires inline expliquant les choix algorithmiques
-4.  **Compréhension Théorique**
-    *   Explications sur l'impact des hyperparamètres BM25 (K1, B) dans le contexte des recommandations
-    *   Clarifications sur la différence entre PCA sur embeddings normalisés vs non-normalisés
-    *   Tutoriel sur la métrique MAP@10 et pourquoi elle est adaptée aux recommandations top-N
+**Specific AI Contributions:**
+1.  **Architecture and Design Patterns**
+    *   Suggestion of the *Generate-then-Rank* approach (candidate generation → re-ranking) as a scalable paradigm
+    *   Recommendation to separate scripts into distinct modules (embeddings, candidates, stacking)
+    *   Explanation of tradeoffs between ALS and SVD for implicit collaborative filtering
+2.  **Debugging and Optimization**
+    *   Identification of a bottleneck in cosine similarity calculations (suggestion to use `scipy.sparse` instead of Python loops)
+    *   Correction of a subtle bug in temporal splitting (users with a single interaction caused a division by zero)
+    *   Explanation of why standard cross-validation leaks user data (necessity of `GroupShuffleSplit`)
+3.  **Documentation and Code Clarity**
+    *   Generation of detailed docstrings for main functions
+    *   Suggestions for more explicit variable names (e.g., `user_profile_embedding` instead of `up_emb`)
+    *   Help drafting inline comments explaining algorithmic choices
+4.  **Theoretical Understanding**
+    *   Explanations on the impact of BM25 hyperparameters (K1, B) in the context of recommendations
+    *   Clarifications on the difference between PCA on normalized vs. non-normalized embeddings
+    *   Tutorial on the MAP@10 metric and why it is suitable for top-N recommendations
 
-**Limites rencontrées avec l'IA :**
-*   **Hallucinations techniques** : L'IA a initialement suggéré des paramètres inexistants pour la bibliothèque implicit (ex : `similarity='cosine'` qui n'existe pas en ALS). Une vérification systématique contre la documentation officielle était nécessaire.
-*   **Manque de contexte métier** : L'IA ne connaissait pas les spécificités de notre jeu de données (distribution temporelle des emprunts, saisonnalité académique). Les choix stratégiques (ex : privilégier `author_ratio` vs `publisher_count`) ont été entièrement décidés par l'équipe après analyse exploratoire.
-*   **Code non-optimisé** : Les suggestions de code fonctionnent mais ne sont pas toujours les plus efficaces (ex : boucles Python au lieu d'opérations vectorisées avec NumPy).
+**Limitations Encountered with AI:**
+*   **Technical Hallucinations**: AI initially suggested non-existent parameters for the implicit library (e.g., `similarity='cosine'` which does not exist in ALS). A systematic check against official documentation was necessary.
+*   **Lack of Business Context**: AI did not know the specifics of our dataset (temporal distribution of borrows, academic seasonality). Strategic choices (e.g., prioritizing `author_ratio` vs `publisher_count`) were entirely decided by the team after exploratory analysis.
+*   **Unoptimized Code**: Code suggestions work but are not always the most efficient (e.g., Python loops instead of vectorized operations with NumPy).
 
-**Validation et Adaptation Humaine :**
-Chaque suggestion d'IA a été :
-1.  Testée sur un sous-ensemble de données
-2.  Validée contre la documentation officielle des bibliothèques
-3.  Adaptée aux contraintes spécifiques de notre projet (taille du dataset, métrique d'évaluation, temps d'exécution)
-4.  Comprise par l'équipe avant intégration (pas de code « boîte noire »)
+**Validation and Human Adaptation:**
+Each AI suggestion was:
+1.  Tested on a subset of data
+2.  Validated against official library documentation
+3.  Adapted to the specific constraints of our project (dataset size, evaluation metric, execution time)
+4.  Understood by the team before integration (no "black box" code)
 
-**Bilan**
-L'IA générative a accéléré le développement d'environ 50% (estimation subjective), principalement en réduisant le temps de recherche documentaire et de debugging initial. Cependant, elle n'a pas remplacé :
-*   La compréhension algorithmique profonde (pourquoi ALS converge, comment fonctionne le gradient boosting)
-*   Les décisions de design métier (quelles features inclure, comment gérer le cold start)
-*   L'analyse critique des résultats (pourquoi certains modèles échouent sur certains utilisateurs)
+**Summary**
+Generative AI accelerated development by approximately 50% (subjective estimate), mainly by reducing time spent on literature search and initial debugging. However, it did not replace:
+*   Deep algorithmic understanding (why ALS converges, how gradient boosting works)
+*   Business design decisions (what features to include, how to manage cold start)
+*   Critical analysis of results (why certain models fail on certain users)
 
-### 6.3 Contraintes Offline et Reproductibilité
+### 6.3 Offline Constraints and Reproducibility
 
-Le projet respecte strictement la contrainte d'exécution offline : aucune connexion Internet n'est nécessaire une fois les dépendances installées.
+The project strictly respects the offline execution constraint: no Internet connection is required once dependencies are installed.
 
-**Aucune Dépendance Externe :**
-*   Aucun appel à des APIs externes (AWS SageMaker, Google Cloud AI, OpenAI API)
-*   Pas de scraping web ou de téléchargement dynamique de données
-*   Tous les calculs effectués localement sur du matériel standard
+**No External Dependency:**
+*   No calls to external APIs (AWS SageMaker, Google Cloud AI, OpenAI API)
+*   No web scraping or dynamic data downloading
+*   All calculations performed locally on standard hardware
 
-**Stockage Local des Modèles :**
-*   Le modèle Sentence-Transformers (`paraphrase-multilingual-MiniLM-L12-v2`) est téléchargé une fois lors de l'installation et mis en cache localement dans le répertoire standard PyTorch
-*   Tous les embeddings générés sont sauvegardés au format CSV et réutilisés entre les exécutions
-*   Les modèles entraînés (ALS, BM25, classificateur de stacking) peuvent être sérialisés avec pickle ou joblib pour réutilisation immédiate
+**Local Model Storage:**
+*   The Sentence-Transformers model (`paraphrase-multilingual-MiniLM-L12-v2`) is downloaded once during installation and cached locally in the standard PyTorch directory
+*   All generated embeddings are saved in CSV format and reused between runs
+*   Trained models (ALS, BM25, stacking classifier) can be serialized with pickle or joblib for immediate reuse
 
-**Reproductibilité Garantie :**
-Le projet inclut un fichier `requirements.txt` avec les versions exactes des dépendances :
+**Guaranteed Reproducibility:**
+The project includes a `requirements.txt` file with exact dependency versions:
 ```text
 implicit==0.7.2
 scikit-learn==1.3.0
@@ -499,160 +499,160 @@ pandas==2.0.3
 numpy==1.24.3
 scipy==1.11.0
 ```
-L'installation est simple : `pip install -r requirements.txt`
+Installation is simple: `pip install -r requirements.txt`
 
-**Coût Économique et Temps de Calcul:**
-*   **Coût Total : 0$**. Toutes les bibliothèques sont gratuites et open-source (licences MIT/Apache 2.0). Aucun frais d'API ou de calcul cloud.
-*   **Temps de Calcul** :
-    *   Génération des embeddings (unique) : ~5 minutes
-    *   Entraînement du pipeline complet : ~10 minutes sur CPU standard
-    *   Inférence (top-10 pour tous les utilisateurs test) : <2 minutes
+**Economic Cost and Computation Time:**
+*   **Total Cost: $0**. All libraries are free and open-source (MIT/Apache 2.0 licenses). No API fees or cloud computing costs.
+*   **Computation Time**:
+    *   Embeddings generation (one-time): ~5 minutes
+    *   Full pipeline training: ~10 minutes on standard CPU
+    *   Inference (top-10 for all test users): <2 minutes
 
-**Avantages de l'Approche Offline :**
-*   **Stabilité** : Aucune dépendance à la disponibilité de services tiers ou à la connectivité réseau
-*   **Transparence** : Tous les calculs sont entièrement auditables et reproductibles localement
-*   **Confidentialité** : Aucune donnée utilisateur transmise à des serveurs externes, respectant la confidentialité des lecteurs de bibliothèque
-*   **Pédagogie** : Compréhension complète de chaque composant du pipeline sans dépendre de services cloud « boîte noire »
+**Advantages of Offline Approach:**
+*   **Stability**: No dependency on third-party service availability or network connectivity
+*   **Transparency**: All calculations are fully auditable and locally reproducible
+*   **Privacy**: No user data transmitted to external servers, respecting library reader privacy
+*   **Pedagogy**: Complete understanding of every pipeline component without relying on "black box" cloud services
 
 ---
 
-## 7. COLLABORATION ET SOURCES
+## 7. COLLABORATION AND SOURCES
 
-### 7.1 Collaboration d'Équipe
+### 7.1 Team Collaboration
 
-**Membres de l'Équipe :**
+**Team Members:**
 Noah Issah, Marcelo Gonçalves, Luka Mihajlovic
 
-**Répartition du Travail :**
-Le projet a suivi une approche de développement itérative avec des réunions de synchronisation régulières. Chaque membre a contribué à plusieurs composants tout en maintenant une conscience de l'architecture globale du système à travers une documentation partagée et des révisions de code.
+**Work Distribution:**
+The project followed an iterative development approach with regular synchronization meetings. Each member contributed to multiple components while maintaining awareness of the global system architecture through shared documentation and code reviews.
 
-**Workflow de Développement :**
-*   **Semaine 1** : Analyse exploratoire des données, implémentations des baselines, recherche sur les approches de recommandation
-*   **Semaine 2** : Développement parallèle des composants de filtrage collaboratif (ALS, BM25) et basés sur le contenu (embeddings)
-*   **Semaine 3** : Phase d'intégration, pipeline de génération de candidats, feature engineering, entraînement du modèle de stacking
-*   **Semaine 4** : Optimisation des hyperparamètres, validation, préparation de la soumission finale, rédaction du rapport
+**Development Workflow:**
+*   **Week 1**: Exploratory data analysis, baseline implementations, research on recommendation approaches
+*   **Week 2**: Parallel development of collaborative filtering components (ALS, BM25) and content-based components (embeddings)
+*   **Week 3**: Integration phase, candidate generation pipeline, feature engineering, stacking model training
+*   **Week 4**: Hyperparameter optimization, validation, final submission preparation, report writing
 
-**Outils de Communication :**
-*   GitHub : Versionnage, révision de code, suivi des problèmes
-*   Discord/Slack : Communication quotidienne, résolution rapide de problèmes
-*   Google Docs : Notes partagées sur les expériences, suivi des résultats, rédaction du rapport
+**Communication Tools:**
+*   GitHub: Versioning, code review, issue tracking
+*   Discord/Slack: Daily communication, rapid problem resolution
+*   Google Docs: Shared notes on experiments, results tracking, report writing
 
-**Prise de Décision Collaborative :**
-Les décisions architecturales majeures (ex : adoption du paradigme Generate-then-Rank, sélection de 13 features pour le stacking, choix d'author_ratio plutôt que publisher_count) ont été prises collectivement lors de discussions d'équipe appuyées par des preuves expérimentales.
+**Collaborative Decision Making:**
+Major architectural decisions (e.g., adoption of the Generate-then-Rank paradigm, selection of 13 features for stacking, choice of `author_ratio` over `publisher_count`) were made collectively during team discussions supported by experimental evidence.
 
-### 7.2 Ressources Externes
+### 7.2 External Resources
 
-**Documentation Technique :**
-*   Documentation de la bibliothèque `implicit` : Détails d'implémentation pour les classes ALS et BM25Recommender, stratégies d'optimisation
-*   Documentation `scikit-learn` : Hyperparamètres de HistGradientBoostingClassifier, méthodologie de validation GroupShuffleSplit, réduction dimensionnelle PCA
-*   Documentation `sentence-transformers` : Critères de sélection de modèles, support multilingue, génération d'embeddings avec MiniLM
+**Technical Documentation:**
+*   `implicit` library documentation: Implementation details for ALS and BM25Recommender classes, optimization strategies
+*   `scikit-learn` documentation: HistGradientBoostingClassifier hyperparameters, GroupShuffleSplit validation methodology, PCA dimensional reduction
+*   `sentence-transformers` documentation: Model selection criteria, multilingual support, embedding generation with MiniLM
 
-**Vidéos Éducatives :**
-*   Knowledge Doctor (YouTube) : Fondamentaux du machine learning, concepts de filtrage collaboratif, explications du gradient boosting
-*   Divers tutoriels YouTube : Implémentations pratiques de systèmes de recommandation, techniques de factorisation matricielle, stratégies de feature engineering
+**Educational Videos:**
+*   Knowledge Doctor (YouTube): Machine learning fundamentals, collaborative filtering concepts, gradient boosting explanations
+*   Various YouTube tutorials: Practical implementations of recommendation systems, matrix factorization techniques, feature engineering strategies
 
-**Matériel de Cours :**
-*   Notes de cours sur les fondamentaux des systèmes de recommandation et le clustering de données
-*   Exemples de code d'assignments pour le nettoyage de données et les approches de recommandation de base
+**Course Material:**
+*   Lecture notes on recommendation system fundamentals and data clustering
+*   Assignment code examples for data cleaning and basic recommendation approaches
 
-### 7.3 Originalité du Code
+### 7.3 Code Originality
 
-**Implémentation Originale :**
-Tout le code de ce projet a été écrit par l'équipe. Bien que nous ayons consulté la documentation et les exemples des dépôts officiels des bibliothèques (ex : exemples implicit, tutoriels scikit-learn), aucun code n'a été directement copié de sources externes ou d'autres équipes de compétition.
+**Original Implementation:**
+All code in this project was written by the team. Although we consulted documentation and examples from official library repositories (e.g., implicit examples, scikit-learn tutorials), no code was directly copied from external sources or other competition teams.
 
-**Inspiration vs Copie :**
-*   **Inspiré par** : Patterns généraux de la documentation des bibliothèques (ex : boucle d'entraînement ALS standard)
-*   **Adapté** : Pipeline de feature engineering, stratégie de fusion multi-modèles de candidats, architecture de stacking
-*   **Entièrement Original** : Calcul de similarité de profil matching, normalisation de features basée sur les ratios, processus de sélection de 13 features
+**Inspiration vs. Copying:**
+*   **Inspired by**: General patterns from library documentation (e.g., standard ALS training loop)
+*   **Adapted**: Feature engineering pipeline, multi-model candidate fusion strategy, stacking architecture
+*   **Entirely Original**: Profile matching similarity calculation, ratio-based feature normalization, 13-feature selection process
 
-Tous les membres de l'équipe ont revu le code des autres pour assurer compréhension et maintenabilité.
+All team members reviewed each other's code to ensure understanding and maintainability.
 
-### 7.4 Interactions avec d'Autres Équipes
+### 7.4 Interactions with Other Teams
 
-Nous avons participé à des discussions conceptuelles générales avec d'autres équipes du cours concernant les approches de haut niveau (compromis entre collaboratif et basé sur le contenu) et la méthodologie d'évaluation (vérification du calcul du MAP@10).
-Conformément aux politiques d'intégrité académique, aucun code, détail de feature engineering ou architecture de modèle spécifique n'a été partagé entre les équipes. Tous les insights compétitifs ont été dérivés indépendamment par l'expérimentation.
+We participated in general conceptual discussions with other course teams regarding high-level approaches (trade-offs between collaborative and content-based) and evaluation methodology (verification of MAP@10 calculation).
+In accordance with academic integrity policies, no code, feature engineering details, or specific model architecture were shared between teams. All competitive insights were derived independently through experimentation.
 
-### 7.5 Remerciements
+### 7.5 Acknowledgments
 
-Nous remercions le professeur et les assistants du cours pour avoir fourni le jeu de données et le cadre de la compétition. Reconnaissance spéciale à la communauté open-source maintenant les bibliothèques qui ont rendu ce projet possible (implicit, scikit-learn, sentence-transformers). Les outils d'IA générative (Gemini, Claude) ont fourni une assistance précieuse comme documenté dans la Section 6.2, bien que toutes les décisions finales et implémentations restent notre propre travail.
+We thank the professor and course assistants for providing the dataset and competition framework. Special recognition to the open-source community maintaining the libraries that made this project possible (implicit, scikit-learn, sentence-transformers). Generative AI tools (Gemini, Claude) provided valuable assistance as documented in Section 6.2, although all final decisions and implementations remain our own work.
 
 ---
 
-## 8. SCORE KAGGLE ET GUIDE D'EXÉCUTION
+## 8. KAGGLE SCORE AND EXECUTION GUIDE
 
-### 8.1 Résultats de la Compétition
-*   **Nom de l'Équipe** : Moka Express
-*   **Score Kaggle Final** : **0,16673** (MAP@10 sur le classement public)
-*   **Performance vs Baseline** : +9,1% d'amélioration par rapport au score baseline de 0,15283
+### 8.1 Competition Results
+*   **Team Name**: Moka Express
+*   **Final Kaggle Score**: **0.16673** (MAP@10 on public leaderboard)
+*   **Performance vs Baseline**: +9.1% improvement over the baseline score of 0.15283
 
-### 8.2 Prérequis Système
-*   Python 3.8 ou supérieur
-*   Gestionnaire de paquets pip
-*   Connexion Internet uniquement pour l'installation initiale (téléchargement des modèles pré-entraînés)
+### 8.2 System Prerequisites
+*   Python 3.8 or higher
+*   pip package manager
+*   Internet connection only for initial installation (downloading pre-trained models)
 
-### 8.3 Instructions d'Installation
+### 8.3 Installation Instructions
 
-**Étape 1 : Cloner le Dépôt**
+**Step 1: Clone the Repository**
 ```bash
 git clone https://github.com/marcelo-fg/Moka_Express
 cd Moka_Express
 ```
 
-**Étape 2 : Installer les Dépendances**
+**Step 2: Install Dependencies**
 ```bash
 pip install -r requirements.txt
 ```
-Cela installera toutes les bibliothèques requises avec les versions exactes :
+This will install all required libraries with exact versions:
 *   `implicit` 0.7.2
 *   `scikit-learn` 1.3.0
 *   `sentence-transformers` 2.2.2
 *   `pandas` 2.0.3
 *   `numpy` 1.24.3
 *   `scipy` 1.11.0
-*   `Flask` 2.3.0 (optionnel, pour la démo web)
+*   `Flask` 2.3.0 (optional, for web demo)
 
-### 8.4 Pipeline d'Exécution
+### 8.4 Execution Pipeline
 
-Le projet est conçu pour être opérationnel immédiatement après l'installation ("Plug & Play").
+The project is designed to be operational immediately after installation ("Plug & Play").
 
-**A. Lancement Rapide (Mode Démo)**
-Une fois les dépendances installées, l'application est prête à l'emploi car les prédictions du meilleur modèle sont déjà incluses.
+**A. Quick Start (Demo Mode)**
+Once dependencies are installed, the application is ready to use because predictions from the best model are already included.
 ```bash
 cd frontend
 python3 app.py
-# Ouvrez votre navigateur sur http://127.0.0.1:5000/
-# Utilisez l'ID '12' ou '42' pour tester.
+# Open your browser at http://127.0.0.1:5000/
+# Use ID '12' or '42' to test.
 ```
 
-**B. Reproduction des Résultats (Optionnel)**
-Si vous souhaitez ré-entraîner l'intégralité du pipeline (Embeddings + Stacking) et régénérer le fichier de prédictions à partir de zéro :
+**B. Result Reproduction (Optional)**
+If you wish to retrain the entire pipeline (Embeddings + Stacking) and regenerate the predictions file from scratch:
 ```bash
-# Exécution du pipeline complet (Embeddings -> Entraînement -> Prédiction)
+# Full pipeline execution (Embeddings -> Training -> Prediction)
 python model/final_model.py
 ```
-*Note : Cette opération peut prendre plusieurs minutes car elle recalcule les vecteurs IA et ré-entraîne le classifieur. Le résultat écrasera le fichier `submission_stacking_ultimate.csv`.*
+*Note: This operation may take several minutes as it recalculates AI vectors and retrains the classifier. The result will overwrite the `submission_stacking_ultimate.csv` file.*
 
-### 8.5 Structure du Projet
+### 8.5 Project Structure
 
-Voici l'organisation des dossiers et fichiers principaux du dépôt Git :
+Here is the organization of the main folders and files in the Git repository:
 
-*   **`frontend/`**: Contient le code de l'application Web.
-    *   `app.py` : Le serveur Flask (Backend) qui charge les données et gère les pages.
-*   **`model/`** : Le cœur algorithmique.
-    *   `final_model.py` : Script "tout-en-un" pour régénérer le modèle et les prédictions (Embeddings + Stacking).
-*   **`data/`** : Les données d'entrée (non suivies par Git pour les gros fichiers, sauf `.gitkeep`).
-    *   `items.csv` : Métadonnées des livres.
-    *   `interactions.csv` : Historique des utilisateurs.
-*   **`submissions/`**: Les fichiers de résultats.
-    *   `submission_stacking_ultimate.csv`: Le fichier de prédictions final utilisé par l'application.
-*   **`experiments/`**: Laboratoire de recherche (Notebooks, scripts d'essais, archives).
-*   **`static/`**: Ressouces Web (Fichiers CSS, Images, Fonds d'écran).
-*   **`templates/`**: Fichiers HTML (Pages du site : `home.html`, `index.html`).
-*   **`requirements.txt`** : Liste des librairies Python nécessaires pour installer le projet.
+*   **`frontend/`**: Contains the Web application code.
+    *   `app.py`: The Flask server (Backend) that loads data and manages pages.
+*   **`model/`**: The algorithmic heart.
+    *   `final_model.py`: "All-in-one" script to regenerate the model and predictions (Embeddings + Stacking).
+*   **`data/`**: Input data (not tracked by Git for large files, except `.gitkeep`).
+    *   `items.csv`: Book metadata.
+    *   `interactions.csv`: User history.
+*   **`submissions/`**: Result files.
+    *   `submission_stacking_ultimate.csv`: The final prediction file used by the application.
+*   **`experiments/`**: Research laboratory (Notebooks, trial scripts, archives).
+*   **`static/`**: Web resources (CSS files, Images, Wallpapers).
+*   **`templates/`**: HTML files (Site pages: `home.html`, `index.html`).
+*   **`requirements.txt`**: List of Python libraries needed to install the project.
 
 ---
 
 **Support**
-Pour toute aide supplémentaire, consultez la documentation dans `docs/` ou contactez les membres de l'équipe à leur adresse e-mail UNIL.
+For any additional help, consult the documentation in `docs/` or contact the team members at their UNIL email address.
 
-*Ce guide assure la reproductibilité complète de notre système de recommandation, des données brutes à la soumission Kaggle finale, permettant une vérification indépendante de nos métriques de performance rapportées.*
+*This guide ensures full reproducibility of our recommendation system, from raw data to final Kaggle submission, allowing independent verification of our reported performance metrics.*
