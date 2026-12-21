@@ -63,3 +63,5 @@ model/*.pkl
 model/*.h5
 model/*.pt
 experiments/other models/Ultimate_BM25-ALS-PMmini_file/candidates_ultimate.csv
+
+.DS_Store
